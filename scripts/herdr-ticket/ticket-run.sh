@@ -70,7 +70,7 @@ args=(-p "${sess[@]}" --model "${MODEL:-sonnet}" --output-format stream-json --v
 [ -n "$PERM" ] && args+=(--permission-mode "$PERM")
 printf '── %s · %s · session %s · %s\n' "$mode" "$(basename "$dest")" "${U:0:8}" "${MODEL:-sonnet}"
 
-direnv exec "$dest" "${clean[@]}" claude "${args[@]}" < "$input" | tee "$raw" | jq --unbuffered -rj -f "$here/oneshot-view.jq"
+direnv exec "$dest" "${clean[@]}" CLAUDE_CODE_DISABLE_CRON=1 claude "${args[@]}" < "$input" | tee "$raw" | jq --unbuffered -rj -f "$here/oneshot-view.jq"
 rc=${PIPESTATUS[0]}
 
 res=$(jq -c 'select(.type == "result")' "$raw" 2>/dev/null | tail -1)
