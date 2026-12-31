@@ -1369,7 +1369,15 @@ function cmdWake(args) {
 }
 
 const args = process.argv.slice(2);
-const command = (args.shift() || 'help').toLowerCase();
+const typedCommand = args.shift() || 'help';
+const command = typedCommand.toLowerCase();
+const namesCheckout = name => {
+  try {
+    return sameNamed(execFileSync('ghq', ['list'], { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n'), p => basename(p), name).length > 0;
+  } catch {
+    return false;
+  }
+};
 try {
   if (['help', '--help', '-h'].includes(command)) console.log(HELP);
   else if (wantsHelp(command, args)) console.log(HELP);
@@ -1402,7 +1410,7 @@ try {
   else if (command === 'audit') process.exitCode = await cmdAudit(args, { UsageError, registryRoot: readOracleRegistry().ghqRoot });
   else if (command === 'clean') process.exitCode = await cmdClean(args, { UsageError, registryRoot: readOracleRegistry().ghqRoot });
   else if (command === 'sync') process.exitCode = await cmdSync(args, { UsageError, registryRoot: readOracleRegistry().ghqRoot });
-  else throw new UsageError(`unknown command: ${command}\n  maw herdr help`);
+  else throw new UsageError(`unknown command: ${typedCommand}${namesCheckout(typedCommand) ? `\n  maw herdr work ${shq(typedCommand)}` : ''}\n  maw herdr help`);
 } catch (err) {
   // A usage error with no fix line of its own gets the one that now always works.
   const fix = err instanceof UsageError && !err.message.includes('\n') ? `\n  maw herdr ${command} --help` : '';

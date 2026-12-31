@@ -69,7 +69,8 @@ process.exit(96);
   };
   const widget = repo('acme', 'widget');
   repo('acme', 'solo');
-  const run = (args, extra = {}) => spawnSync(process.execPath, [entry, 'work', ...args], { cwd: temporary, env: { ...env, ...extra }, encoding: 'utf8', timeout: 20_000 });
+  const runVerb = (args, extra = {}) => spawnSync(process.execPath, [entry, ...args], { cwd: temporary, env: { ...env, ...extra }, encoding: 'utf8', timeout: 20_000 });
+const run = (args, extra = {}) => spawnSync(process.execPath, [entry, 'work', ...args], { cwd: temporary, env: { ...env, ...extra }, encoding: 'utf8', timeout: 20_000 });
   const reads = [['session', 'list', '--json'], ['--session', 'default', 'pane', 'list']];
 
   // A — a path, the repo root: one space, one agent; --dry runs only the two reads
@@ -173,6 +174,8 @@ process.exit(96);
     ok(r.status === 1 && r.stderr.includes(studio) && r.stderr.includes(lower), `J2 two in another case are listed: ${r.stderr}`);
     rmSync(lower, { recursive: true, force: true });
   }
+  r = runVerb(['MY-Studio']);
+  ok(r.status === 2 && r.stderr === 'maw herdr: unknown command: MY-Studio\n  maw herdr work MY-Studio\n  maw herdr help\n', `a repo name without a verb names the verb: ${r.stderr}`);
   r = run(['STUDIO', '--dry']);
   ok(r.status === 1 && r.stderr.includes(`maw herdr work ${studio}`) && !r.stderr.includes('<org>'), `J3 a part lists the checkout: ${r.stderr}`);
 
