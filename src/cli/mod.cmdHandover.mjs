@@ -3,7 +3,7 @@
 // (resolved with `maw locate`) with a brief whose first step is `/incubate <org>/<repo> --wt <slug>`, then
 // close the old space only when its checkout is clean AND its agent idle — otherwise leave it and say why.
 import { execFile } from 'node:child_process';
-import { TargetError, shq } from './mod.target.mjs';
+import { TargetError, inAnyCase, pickTier, shq } from './mod.target.mjs';
 import { herdrJson, herdrLine } from './mod.herdrCall.mjs';
 import { cmdWt, ENGINES } from './mod.cmdWt.mjs';
 
@@ -48,12 +48,19 @@ export const repoOfRemote = (url) => url?.match(/[:/]([A-Za-z0-9_.-]+)\/([A-Za-z
 
 async function findSpace(wanted) {
   const spaces = (await herdrJson(['workspace', 'list'])).result?.workspaces ?? [];
-  const hits = spaces.filter(s => s.workspace_id === wanted);
-  const exact = hits.length ? hits : spaces.filter(s => s.label === wanted);
-  const found = exact.length ? exact : spaces.filter(s => s.label?.includes(wanted));
-  if (found.length === 1) return found[0];
-  if (!found.length) throw new TargetError(`no herdr space '${wanted}'\n  herdr workspace list | jq -r '.result.workspaces[] | [.workspace_id, .label] | @tsv'`, 'not-found');
-  throw new TargetError(`'${wanted}' names ${found.length} spaces; use the id:\n${found.map(s => `  maw herdr handover ${s.workspace_id} <oracle>   # ${s.label}`).join('\n')}`, 'ambiguous');
+  const picked = pickTier(spaces, [
+    ['id', s => s.workspace_id === wanted],
+    ...inAnyCase(wanted, [
+      ['label', (s, fold, name) => fold(s.label) === name],
+    ]),
+    ...inAnyCase(wanted, [
+      ['substring', (s, fold, name) => fold(s.label)?.includes(name)],
+    ]),
+  ], {
+    ambiguous: found => new TargetError(`'${wanted}' names ${found.length} spaces; use the id:\n${found.map(s => `  maw herdr handover ${s.workspace_id} <oracle>   # ${s.label}`).join('\n')}`, 'ambiguous'),
+  });
+  if (picked) return picked.hit;
+  throw new TargetError(`no herdr space '${wanted}'\n  herdr workspace list | jq -r '.result.workspaces[] | [.workspace_id, .label] | @tsv'`, 'not-found');
 }
 
 export async function cmdHandover(args, { UsageError = Error } = {}) {

@@ -6,8 +6,8 @@
 import { execFile } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
-import { TargetError, callerFromEnv, shq } from './mod.target.mjs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { TargetError, callerFromEnv, orgRepoDirs, sameNamed, shq } from './mod.target.mjs';
 import { focusPane } from './mod.attachFocus.mjs';
 import { herdrJson, herdrLine } from './mod.herdrCall.mjs';
 import { workAgentArgs } from './mod.workArgs.mjs';
@@ -60,6 +60,15 @@ async function toplevel(path) {
   catch { throw new TargetError(`'${path}' is not inside a git checkout\n  git -C ${shq(path)} rev-parse --show-toplevel`, 'not-found'); }
 }
 
+const onePerLine = (paths) => paths.map(p => `  maw herdr work ${shq(p)}`).join('\n');
+
+function existingClone(typed, org, repo) {
+  if (isDir(typed)) return typed;
+  const hits = orgRepoDirs(`${org}/${repo}`).filter(p => basename(dirname(dirname(p))) === 'github.com');
+  if (hits.length > 1) throw new TargetError(`'${org}/${repo}' names ${hits.length} checkouts; pick one:\n${onePerLine(hits)}`, 'ambiguous');
+  return hits[0] ?? null;
+}
+
 /** → { name, path, org?, clone?, issue?, prompt? } — clone is the command to run when not yet checked out. */
 async function resolveRepo(input, UsageError) {
   const local = resolve(input.replace(/^~(?=\/|$)/, homedir()));
@@ -73,10 +82,10 @@ async function resolveRepo(input, UsageError) {
     const [, org, repo, kind, number] = gh;
     const path = join(await ghqRoot(), 'github.com', org, repo);
     const ssh = /^(git@|ssh:\/\/)/.test(input);
-    const out = { name: repo, org, path };
+    const found = existingClone(path, org, repo);
+    const out = found ? { name: basename(found), org: basename(dirname(found)), path: await toplevel(found) } : { name: repo, org, path };
     if (kind) Object.assign(out, { issue: { kind, number }, prompt: `https://github.com/${org}/${repo}/${kind}/${number}` });
-    if (!isDir(path)) out.clone = ['ghq', 'get', ...(ssh ? ['-p'] : []), `github.com/${org}/${repo}`];
-    else out.path = await toplevel(path);
+    if (!found) out.clone = ['ghq', 'get', ...(ssh ? ['-p'] : []), `github.com/${org}/${repo}`];
     return out;
   }
   if (input.includes('/') || input.includes(':')) {
@@ -85,9 +94,11 @@ async function resolveRepo(input, UsageError) {
   let listed = [];
   try { listed = (await run('ghq', ['list', '-p'])).split('\n').filter(Boolean); }
   catch { throw new TargetError(`ghq is not available to find '${input}' — give a path or org/repo instead\n  maw herdr work <org>/${input}`, 'not-found'); }
-  const hits = listed.filter(p => basename(p) === input);
+  const hits = sameNamed(listed, p => basename(p), input);
   if (hits.length === 1) { const path = await toplevel(hits[0]); return { name: basename(path), path }; }
-  if (hits.length > 1) throw new TargetError(`'${input}' names ${hits.length} checkouts; pick one:\n${hits.map(p => `  maw herdr work ${shq(p)}`).join('\n')}`, 'ambiguous');
+  if (hits.length > 1) throw new TargetError(`'${input}' names ${hits.length} checkouts; pick one:\n${onePerLine(hits)}`, 'ambiguous');
+  const partial = listed.filter(p => basename(p).toLowerCase().includes(input.toLowerCase()));
+  if (partial.length) throw new TargetError(`no checkout named '${input}' under ghq; ${partial.length === 1 ? 'one name contains' : `${partial.length} names contain`} it:\n${onePerLine(partial)}`, 'not-found');
   throw new TargetError(`no checkout named '${input}' under ghq — name it by org/repo (clones when missing):\n  maw herdr work <org>/${input} --dry`, 'not-found');
 }
 

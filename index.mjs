@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runServe } from './src/serve/mod.runServe.mjs';
 import { cmdTicket } from './src/cli/mod.cmdTicket.mjs';
-import { TargetError, callerFromEnv, cmdResolve, label, resolveAgent, shq, takeDry } from './src/cli/mod.target.mjs';
+import { TargetError, callerFromEnv, cmdResolve, inAnyCase, label, orgRepoDirs, pickTier, resolveAgent, sameNamed, shq, takeDry } from './src/cli/mod.target.mjs';
 import { describeFocus, focusPane, planFocus } from './src/cli/mod.attachFocus.mjs';
 import { pickCandidate } from './src/cli/mod.pickCandidate.mjs';
 import { promptLine } from './src/cli/mod.promptLine.mjs';
@@ -138,7 +138,7 @@ session's role — the place work lives — is a WORKSPACE, and one session hold
   /abs/path  .   the worktree containing that path (a directory inside one works)
   w5D:p1         a herdr pane id
   org/repo       that ghq clone's main worktree, in any case (the form 'maw locate' prints)
-  digger-oracle  a name: exact label, then a repo's main worktree, then an oracle's main
+  digger-oracle  a name, in any letter case: exact label, then a repo's main worktree, then an oracle's main
                  worktree (neo = neo-oracle), then a unique substring
 hey and peek also take an agent name, a workspace/tab label, or the folder of the
 worktree or repo an agent sits in (Trading, neo = neo-oracle), so a room still finds it.
@@ -210,15 +210,16 @@ async function listSessions() {
 // Mirrors maw a's first tiers: exact name, then unique prefix, then unique substring.
 function resolveSession(known, target) {
   const names = known.map(s => s.session);
-  const exact = known.find(s => s.session === target);
-  if (exact) return exact;
-  for (const test of [n => n.startsWith(target), n => n.includes(target)]) {
-    const hits = known.filter(s => test(s.session));
-    if (hits.length === 1) return hits[0];
-    if (hits.length > 1) {
-      throw new Error(`'${target}' matches multiple sessions: ${hits.map(s => s.session).join(', ')}\n  use the full name: maw herdr a <exact-session>`);
-    }
-  }
+  const picked = pickTier(known, [
+    ...inAnyCase(target, [['exact', (s, fold, name) => fold(s.session) === name]]),
+    ...inAnyCase(target, [
+      ['prefix', (s, fold, name) => fold(s.session).startsWith(name)],
+      ['substring', (s, fold, name) => fold(s.session).includes(name)],
+    ]),
+  ], {
+    ambiguous: hits => new Error(`'${target}' matches multiple sessions; use the full name:\n${hits.map(s => `  maw herdr a ${shq(s.session)}`).join('\n')}`),
+  });
+  if (picked) return picked.hit;
   let message = `no herdr session '${target}'. known: ${names.join(', ') || '(none)'}`;
   const nearby = nearbyTmuxSessions(target);
   if (nearby.length) {
@@ -244,11 +245,11 @@ function nearbyTmuxSessions(target) {
     return [];
   }
   const bare = n => n.replace(/^\d+-/, '');
-  const tiers = [
-    ['Exact', n => n === target || bare(n) === target],
-    ['Prefix', n => n.startsWith(target) || bare(n).startsWith(target)],
-    ['Substring', n => n.includes(target)],
-  ];
+  const tiers = inAnyCase(target, [
+    ['Exact', (n, fold, name) => fold(n) === name || fold(bare(n)) === name],
+    ['Prefix', (n, fold, name) => fold(n).startsWith(name) || fold(bare(n)).startsWith(name)],
+    ['Substring', (n, fold, name) => fold(n).includes(name)],
+  ]);
   for (const [how, test] of tiers) {
     const hits = sessions.filter(s => typeof s.session === 'string' && test(s.session));
     if (hits.length) return hits.map(s => ({ how, session: s.session, status: s.status ?? 'unknown' }));
@@ -739,19 +740,21 @@ async function cmdAttach(args, { picked = false, woke = false } = {}) {
   // A running session named exactly keeps the old meaning. A STOPPED one does not
   // shadow a live worktree or workspace of the same name (herdr keeps stopped
   // sessions listed, e.g. a 'neo-oracle' session beside the neo-oracle workspace).
+  const attachRunning = s => {
+    if (dry) { console.log(`  session ${s.session} (${s.status}) — would attach: ${attachArgv(s).join(' ')}`); return; }
+    return attachSession(s, target, print);
+  };
   const exact = known.find(s => s.session === target && s.status === 'active');
-  if (exact) {
-    if (dry) { console.log(`  session ${exact.session} (${exact.status}) — would attach: ${attachArgv(exact).join(' ')}`); return; }
-    return attachSession(exact, target, print);
-  }
+  if (exact) return attachRunning(exact);
   // It does beat names that merely CONTAIN the target, so the grammar runs exact-only
   // (#115: `a homekeeper` listed three closed …-homekeeper-… worktrees and never
   // offered the stopped homekeeper session).
-  const stopped = known.find(s => s.session === target && s.status !== 'active');
+  const namesakes = sameNamed(known, s => s.session, target);
+  const namesake = namesakes.length === 1 ? namesakes[0] : null;
 
   let plan;
   try {
-    plan = await planFocus(target, { caller: callerFromEnv(), session: scope, exact: Boolean(stopped) });
+    plan = await planFocus(target, { caller: callerFromEnv(), session: scope, exact: Boolean(namesake) });
   } catch (err) {
     if (err instanceof TargetError && err.wake && !woke) {
       if (dry) { console.log(`  would wake '${err.wake.label}', then focus`); return; }
@@ -762,8 +765,9 @@ async function cmdAttach(args, { picked = false, woke = false } = {}) {
       if (!(await wakeForAttach(err, { target, scope, yes }))) return;
       return cmdAttach([target, ...(scope ? ['--session', scope] : []), ...(print ? ['--print'] : [])], { picked: true, woke: true });
     }
-    if (stopped && err instanceof TargetError && (err.code === 'inexact' || (err.code === 'not-found' && !err.wake && !/prunable worktree/.test(err.message)))) {
-      return startStoppedSession(stopped, { dry, print, yes });
+    if (namesake && err instanceof TargetError && (err.code === 'inexact' || (err.code === 'not-found' && !err.wake && !/prunable worktree/.test(err.message)))) {
+      if (namesake.status !== 'active') return startStoppedSession(namesake, { dry, print, yes });
+      return attachRunning(namesake);
     }
     if (!picked && !dry && !print && err instanceof TargetError && err.code === 'ambiguous' && err.choices?.length > 0 && pickerAvailable()) {
       const choice = await askWhich(err);
@@ -773,9 +777,7 @@ async function cmdAttach(args, { picked = false, woke = false } = {}) {
     // Ambiguity or a target with no pane is a real answer; only "no such target"
     // falls back to the session match that `a` has always done.
     if (!(err instanceof TargetError) || err.code !== 'not-found' || /has no open herdr space|prunable worktree/.test(err.message)) throw err;
-    const match = resolveSession(known, target);
-    if (dry) { console.log(`  session ${match.session} (${match.status}) — would attach: ${attachArgv(match).join(' ')}`); return; }
-    return attachSession(match, target, print);
+    return attachRunning(resolveSession(known, target));
   }
 
   const session = known.find(s => s.session === plan.session) ?? { session: plan.session, status: 'active' };
@@ -878,13 +880,17 @@ async function fleetRoster() {
  */
 async function resolveFleetTarget(raw) {
   if (!raw || !raw.includes(':')) return null;
-  const [maybeNode, ...rest] = raw.split(':');
+  const [typedNode, ...rest] = raw.split(':');
   const target = rest.join(':');
   if (!target) return null;
   let fleet = null;
   try { fleet = await fleetRoster(); } catch { return null; }   // no node here — caller falls back to local
-  if (maybeNode !== fleet.node && !fleet.rows.some(r => r.node === maybeNode)) return null;
-  const known = fleet.rows.find(r => r.node === maybeNode && (r.pane === target || r.handle === target));
+  const nodes = sameNamed([...new Set([fleet.node, ...fleet.rows.map(r => r.node)])], n => n, typedNode);
+  if (nodes.length !== 1) return null;
+  const [maybeNode] = nodes;
+  const rows = fleet.rows.filter(r => r.node === maybeNode);
+  const handles = sameNamed(rows, r => r.handle, target);
+  const known = rows.find(r => r.pane === target || r.handle === target) ?? (handles.length === 1 ? handles[0] : undefined);
   return { fleet, node: maybeNode, target, pane: known?.pane ?? target, handle: known?.handle ?? null, via: fleet.relayed[maybeNode]?.via ?? null };
 }
 
@@ -1218,6 +1224,11 @@ function oracleFromPath(path) {
   return { name: repo.replace(/-oracle$/, ''), repo, path, org: basename(resolve(path, '..')) };
 }
 
+function oracleFromClones(paths, target) {
+  if (paths.length === 1) return oracleFromPath(paths[0]);
+  throw new Error(`wake: '${target}' names ${paths.length} checkouts; pick one:\n${paths.map(p => `  maw herdr wake ${shq(p)}`).join('\n')}`);
+}
+
 // Accepts a directory, org/repo, or a registry name; registry names are not
 // unique across orgs (fleet trap), so a collision must be disambiguated by org/repo.
 function resolveOracle(target) {
@@ -1229,23 +1240,25 @@ function resolveOracle(target) {
   const { oracles, ghqRoot } = readOracleRegistry();
   if (target.includes('/')) {
     const [org, repo] = target.split('/');
-    const hit = oracles.find(o => o.org === org && o.repo === repo);
+    const [hit] = sameNamed(oracles, o => `${o.org}/${o.repo}`, `${org}/${repo}`);
     if (hit) return { name: hit.name, repo: hit.repo, path: hit.local_path, org: hit.org };
     const guess = ghqRoot ? join(ghqRoot, 'github.com', org, repo) : null;
     if (guess && isDir(guess)) return { ...oracleFromPath(guess), name: repo.replace(/-oracle$/, '') };
+    const clones = orgRepoDirs(`${org}/${repo}`).filter(p => existsSync(join(p, '.git')));
+    if (clones.length) return oracleFromClones(clones, target);
     throw new Error(`wake: '${target}' is not in ~/.maw/oracles.json and has no local checkout`);
   }
-  const hits = oracles.filter(o => o.name === target && isDir(o.local_path));
+  const hits = sameNamed(oracles.filter(o => isDir(o.local_path)), o => o.name, target);
   if (hits.length === 1) return { name: hits[0].name, repo: hits[0].repo, path: hits[0].local_path, org: hits[0].org };
   if (hits.length > 1) {
     throw new Error(`wake: '${target}' names ${hits.length} oracles; pick one by org/repo:\n${hits.map(h => `  maw herdr wake ${h.org}/${h.repo}`).join('\n')}`);
   }
   let located;
   try {
-    located = execFileSync('maw', ['locate', target, '--path', '--no-remote'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    located = execFileSync('maw', ['locate', target, '--path'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {}
   if (located && isDir(located)) return oracleFromPath(located);
-  throw new Error(`wake: no oracle '${target}' in ~/.maw/oracles.json (try org/repo or a path)`);
+  throw new Error(`wake: no oracle '${target}' in ~/.maw/oracles.json and none from maw locate — name it by org/repo or a path:\n  ghq list | grep -i -- ${shq(target)}`);
 }
 
 function agentNameFor(oracle) {
@@ -1310,25 +1323,25 @@ function cmdWake(args) {
     ...(opts.attach ? [`herdr --session ${session}`] : []),
   ];
   console.log(`  ${C.cyan}${oracle.name}${C.off} ${C.dim}→ ${oracle.org}/${oracle.repo}  herdr session ${session}, agent ${agent} (${opts.engine})${C.off}`);
+  const running = known.some(s => s.session === session && s.status === 'active');
+  const agents = running ? herdrJson(['agent', 'list'], session).result?.agents ?? [] : [];
+  const existing = agents.find(a => a.name === agent) ?? agents.find(a => a.cwd === oracle.path);
+  if (existing) {
+    console.log(`  already awake: ${existing.name ?? existing.agent} in ${session} pane ${existing.pane_id} (${existing.agent_status ?? 'unknown'})`);
+    if (opts.attach && !opts.dryRun) runAttach(['herdr', '--session', session]);
+    else console.log(`  attach with: maw herdr a ${session}`);
+    return;
+  }
   if (opts.dryRun) {
     console.log('Plan:');
     for (const line of plan) console.log(`  ${line}`);
     return;
   }
 
-  const running = known.some(s => s.session === session && s.status === 'active');
   if (opts.ownSession && !running) {
     spawn('herdr', ['--session', session, 'server'], { detached: true, stdio: 'ignore' }).unref();
     if (!waitForSession(session)) throw new Error(`wake: herdr session '${session}' did not come up; see ~/.config/herdr/sessions/${session}/herdr-server.log`);
     console.log(`  ${C.green}●${C.off} started herdr session ${session}`);
-  }
-
-  const existing = (herdrJson(['agent', 'list'], session).result?.agents ?? []).find(a => a.name === agent);
-  if (existing) {
-    console.log(`  already awake: ${agent} in ${session} pane ${existing.pane_id} (${existing.agent_status ?? 'unknown'})`);
-    if (opts.attach) runAttach(['herdr', '--session', session]);
-    else console.log(`  attach with: maw herdr a ${session}`);
-    return;
   }
 
   const created = herdrJson(['workspace', 'create', '--cwd', oracle.path, '--label', oracle.name, '--no-focus'], session);
@@ -1356,7 +1369,7 @@ function cmdWake(args) {
 }
 
 const args = process.argv.slice(2);
-const command = args.shift() || 'help';
+const command = (args.shift() || 'help').toLowerCase();
 try {
   if (['help', '--help', '-h'].includes(command)) console.log(HELP);
   else if (wantsHelp(command, args)) console.log(HELP);

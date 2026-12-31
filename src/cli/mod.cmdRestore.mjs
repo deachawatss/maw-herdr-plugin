@@ -8,7 +8,7 @@
  */
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { TargetError, shq } from './mod.target.mjs';
+import { TargetError, sameNamed, shq } from './mod.target.mjs';
 import { cmdResume } from './mod.lifecycle.mjs';
 import { findRestorable } from './mod.findRestorable.mjs';
 import { printRestorable } from './mod.printRestorable.mjs';
@@ -31,8 +31,9 @@ maw herdr restore <name|path> [--dry] [--no-resume] [--session S]
 
 function pick(rows, raw) {
   const full = resolve(raw.replace(/^~(?=\/|$)/, homedir()));
-  const exact = rows.filter(r => r.name === raw || r.path === raw || r.path === full);
-  return exact.length ? exact : rows.filter(r => r.name.includes(raw));
+  const named = sameNamed(rows, r => r.name, raw);
+  const exact = rows.filter(r => r.path === raw || r.path === full || named.includes(r));
+  return exact.length ? exact : rows.filter(r => r.name.toLowerCase().includes(raw.toLowerCase()));
 }
 
 async function handOver(o, resume, UsageError) {
@@ -46,7 +47,7 @@ async function handOver(o, resume, UsageError) {
 
 function refuse(r, raw, hits) {
   if (hits.length > 1) {
-    return new TargetError(`'${raw}' matches ${hits.length} worktrees whose folder is gone — nothing was done. Name one:\n${hits.map(h => `  maw herdr restore ${shq(h.name === raw ? h.path : h.name)}   # ${h.restorable ? 'restorable' : h.why}`).join('\n')}`, 'ambiguous');
+    return new TargetError(`'${raw}' matches ${hits.length} worktrees whose folder is gone — nothing was done. Name one:\n${hits.map(h => `  maw herdr restore ${shq(h.name.toLowerCase() === raw.toLowerCase() ? h.path : h.name)}   # ${h.restorable ? 'restorable' : h.why}`).join('\n')}`, 'ambiguous');
   }
   if (!r.branch) {
     return new TargetError(`'${r.name}': its folder is gone and so is its branch (${r.why.replace(/^its branch is gone /, '')}) — there is nothing to check out. Its newest transcript is ${r.newest.provider} ${r.newest.id} (${ago(r.newest.at)}). To resume it in a NEW branch at the same path (the old commits are not coming back):\n  ${gitLine(r.repo, ['worktree', 'add', '-b', r.name, r.path])}\n  maw herdr resume ${shq(r.path)}`, 'gone');

@@ -72,7 +72,7 @@ const snapshots = {
       at(pane('wGM:p1', 'claude'), gamma), pane('wZ:p1', null)],
     agents: [],
   },
-  side: { workspaces: [space('wS', 'sierra')], panes: [pane('wS:p1', 'claude')], agents: [] },
+  side: { workspaces: [space('wS', 'sierra'), space('wS2', 'seaside')], panes: [pane('wS:p1', 'claude')], agents: [] },
 };
 writeFileSync(join(bin, 'herdr'), `#!${runtime}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -215,6 +215,13 @@ try {
   eq(r.rc, 0, r.err); eq(r.out.trim(), 'herdr --session side'); eq(focuses(herdrS).length, 0);
   r = await cli(['a', 'charlie', '--dry'], { pane: 'wA:p1' });
   eq(r.rc, 0, r.err); ok(r.out.includes('would  focus wC:p1'), `stopped session 'charlie' must not shadow the charlie workspace: ${r.out}`);
+
+  r = await cli(['a', 'SIDE', '--dry'], { pane: 'wA:p1' });
+  eq(r.rc, 0, r.err); eq(r.out.trim(), 'session side (active) — would attach: herdr --session side');
+  r = await cli(['a', 'CHARLIE', '--dry'], { pane: 'wA:p1' });
+  eq(r.rc, 0, r.err); ok(r.out.includes('would  focus wC:p1'), r.out);
+  r = await cli(['a', 'HOME', '--dry'], { pane: 'wA:p1' });
+  eq(r.rc, 0, r.err); eq(r.out.trim(), 'session home (stopped) — would start it and attach: herdr --session home');
 
   // 5b. a STOPPED session named exactly beats names that only contain it (#115):
   //     'home' is inside 'oracle-home' and 'gm-home', and nothing is named exactly 'home'

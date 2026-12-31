@@ -65,7 +65,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { request, subscribe } from './mod.herdrSocket.mjs';
 import { fileNote, selfAddress, stateRoot } from './mod.inbox.mjs';
-import { describeResolved, requirePane, resolveLive, shq, takeDry } from './mod.target.mjs';
+import { describeResolved, requirePane, resolveLive, sameNamed, shq, takeDry } from './mod.target.mjs';
 
 const C = process.stdout.isTTY
   ? { dim: '\x1b[2m', cyan: '\x1b[36m', green: '\x1b[32m', red: '\x1b[31m', off: '\x1b[0m' }
@@ -294,8 +294,9 @@ export async function cmdWatch(args, { UsageError = Error, entry } = {}) {
     // would no longer resolve; anything else goes through the grammar. Pane ids
     // and labels repeat across herdr sessions, so the shortcut honours --session
     // and refuses to guess when the same name is watched in more than one.
-    const named = r => r.target.pane === raw || r.target.label === raw || (r.target.movedFrom ?? []).includes(raw);
-    let hits = raw ? mine.filter(r => named(r) && (!session || r.target.session === session)) : [];
+    const scoped = raw ? mine.filter(r => !session || r.target.session === session) : [];
+    const labelled = sameNamed(scoped, r => r.target.label, raw);
+    let hits = scoped.filter(r => r.target.pane === raw || (r.target.movedFrom ?? []).includes(raw) || labelled.includes(r));
     const sessions = [...new Set(hits.map(r => r.target.session))];
     if (sessions.length > 1) {
       throw new UsageError(`pane ${me.pane} watches '${raw}' in ${sessions.length} herdr sessions (pane ids repeat across sessions) — nothing was stopped. Name one:\n${sessions.map(s => `  maw herdr watch --session ${shq(s)} ${hits.find(h => h.target.session === s).target.pane} --stop`).join('\n')}`);
