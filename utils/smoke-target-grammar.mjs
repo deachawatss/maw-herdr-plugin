@@ -337,6 +337,17 @@ else { console.error('fake herdr: unexpected', JSON.stringify(args)); process.ex
   x = run(['peek']); eq(x.rc, 2, 'a missing target stays a usage error');
   x = run(['hey', 'omp', 'hello', '--dry-run']); eq(x.rc, 0); ok(x.out.includes('agent prompt wC:p1') && x.out.includes('nothing was sent'), x.out);
 
+  // --- hey / peek / a / wake and the verb itself: any letter case ---------------
+  for (const [name, at] of [['ALPHA-Oracle', 'wA:p1'], ['DeltaBot', 'wE:p1'], ['OMP', 'wC:p1'], ['OmEgA-oNe', 'wG:p1'], ['DELTA-MAIN', 'wE:p1'], ['MP', 'wC:p1']]) {
+    x = run(['peek', name, '--dry']); eq(x.rc, 0, `${name}: ${x.err}`); ok(x.out.includes(at), `${name}: ${x.out}`);
+  }
+  x = run(['hey', 'ALPHA-ORACLE', 'hi', '--dry']); eq(x.rc, 0, x.err); ok(x.out.includes('agent prompt wA:p1'), x.out);
+  x = run(['a', 'SIDE', '--dry']); eq(x.rc, 0, x.err); ok(x.out.includes('side'), x.out);
+  x = run(['RESOLVE', 'alpha-oracle']); eq(x.rc, 0, x.err);
+  for (const name of ['Mixed-Org/Solo-Oracle', 'mixed-org/solo-oracle', 'solo-oracle', 'SOLO']) {
+    x = run(['wake', name, '--dry']); eq(x.rc, 0, `wake ${name}: ${x.err}`); ok(x.out.includes(solo), `wake ${name}: ${x.out}`);
+  }
+
   // --- hey / peek: the new forms -----------------------------------------------
   x = run(['peek', 'self', '--dry'], { pane: 'wC:p1' });
   eq(x.rc, 0); ok(x.out.includes('wC:p1') && x.out.includes('matched by self') && x.out.includes('nothing was read'), x.out);

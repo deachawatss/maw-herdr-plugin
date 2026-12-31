@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { runServe } from './src/serve/mod.runServe.mjs';
 import { cmdTicket } from './src/cli/mod.cmdTicket.mjs';
-import { TargetError, callerFromEnv, cmdResolve, label, resolveAgent, shq, takeDry } from './src/cli/mod.target.mjs';
+import { TargetError, callerFromEnv, cloneDirs, cmdResolve, inAnyCase, label, orgRepoDirs, pickTier, resolveAgent, sameNamed, shq, takeDry } from './src/cli/mod.target.mjs';
 import { describeFocus, focusPane, planFocus } from './src/cli/mod.attachFocus.mjs';
 import { pickCandidate } from './src/cli/mod.pickCandidate.mjs';
 import { promptLine } from './src/cli/mod.promptLine.mjs';
@@ -138,7 +138,7 @@ session's role — the place work lives — is a WORKSPACE, and one session hold
   /abs/path  .   the worktree containing that path (a directory inside one works)
   w5D:p1         a herdr pane id
   org/repo       that ghq clone's main worktree, in any case (the form 'maw locate' prints)
-  digger-oracle  a name: exact label, then a repo's main worktree, then an oracle's main
+  digger-oracle  a name, in any letter case: exact label, then a repo's main worktree, then an oracle's main
                  worktree (neo = neo-oracle), then a unique substring
 hey and peek also take an agent name, a workspace/tab label, or the folder of the
 worktree or repo an agent sits in (Trading, neo = neo-oracle), so a room still finds it.
@@ -210,15 +210,14 @@ async function listSessions() {
 // Mirrors maw a's first tiers: exact name, then unique prefix, then unique substring.
 function resolveSession(known, target) {
   const names = known.map(s => s.session);
-  const exact = known.find(s => s.session === target);
-  if (exact) return exact;
-  for (const test of [n => n.startsWith(target), n => n.includes(target)]) {
-    const hits = known.filter(s => test(s.session));
-    if (hits.length === 1) return hits[0];
-    if (hits.length > 1) {
-      throw new Error(`'${target}' matches multiple sessions: ${hits.map(s => s.session).join(', ')}\n  use the full name: maw herdr a <exact-session>`);
-    }
-  }
+  const picked = pickTier(known, inAnyCase(target, [
+    ['exact', (s, fold, name) => fold(s.session) === name],
+    ['prefix', (s, fold, name) => fold(s.session).startsWith(name)],
+    ['substring', (s, fold, name) => fold(s.session).includes(name)],
+  ]), {
+    ambiguous: hits => new Error(`'${target}' matches multiple sessions: ${hits.map(s => s.session).join(', ')}\n  use the full name: maw herdr a <exact-session>`),
+  });
+  if (picked) return picked.hit;
   let message = `no herdr session '${target}'. known: ${names.join(', ') || '(none)'}`;
   const nearby = nearbyTmuxSessions(target);
   if (nearby.length) {
@@ -244,11 +243,11 @@ function nearbyTmuxSessions(target) {
     return [];
   }
   const bare = n => n.replace(/^\d+-/, '');
-  const tiers = [
-    ['Exact', n => n === target || bare(n) === target],
-    ['Prefix', n => n.startsWith(target) || bare(n).startsWith(target)],
-    ['Substring', n => n.includes(target)],
-  ];
+  const tiers = inAnyCase(target, [
+    ['Exact', (n, fold, name) => fold(n) === name || fold(bare(n)) === name],
+    ['Prefix', (n, fold, name) => fold(n).startsWith(name) || fold(bare(n)).startsWith(name)],
+    ['Substring', (n, fold, name) => fold(n).includes(name)],
+  ]);
   for (const [how, test] of tiers) {
     const hits = sessions.filter(s => typeof s.session === 'string' && test(s.session));
     if (hits.length) return hits.map(s => ({ how, session: s.session, status: s.status ?? 'unknown' }));
@@ -747,7 +746,7 @@ async function cmdAttach(args, { picked = false, woke = false } = {}) {
   // It does beat names that merely CONTAIN the target, so the grammar runs exact-only
   // (#115: `a homekeeper` listed three closed …-homekeeper-… worktrees and never
   // offered the stopped homekeeper session).
-  const stopped = known.find(s => s.session === target && s.status !== 'active');
+  const stopped = sameNamed(known, s => s.session, target).find(s => s.status !== 'active');
 
   let plan;
   try {
@@ -878,13 +877,17 @@ async function fleetRoster() {
  */
 async function resolveFleetTarget(raw) {
   if (!raw || !raw.includes(':')) return null;
-  const [maybeNode, ...rest] = raw.split(':');
+  const [typedNode, ...rest] = raw.split(':');
   const target = rest.join(':');
   if (!target) return null;
   let fleet = null;
   try { fleet = await fleetRoster(); } catch { return null; }   // no node here — caller falls back to local
-  if (maybeNode !== fleet.node && !fleet.rows.some(r => r.node === maybeNode)) return null;
-  const known = fleet.rows.find(r => r.node === maybeNode && (r.pane === target || r.handle === target));
+  const nodes = sameNamed([...new Set([fleet.node, ...fleet.rows.map(r => r.node)])], n => n, typedNode);
+  if (nodes.length !== 1) return null;
+  const [maybeNode] = nodes;
+  const rows = fleet.rows.filter(r => r.node === maybeNode);
+  const handles = sameNamed(rows, r => r.handle, target);
+  const known = rows.find(r => r.pane === target || r.handle === target) ?? (handles.length === 1 ? handles[0] : undefined);
   return { fleet, node: maybeNode, target, pane: known?.pane ?? target, handle: known?.handle ?? null, via: fleet.relayed[maybeNode]?.via ?? null };
 }
 
@@ -1218,6 +1221,11 @@ function oracleFromPath(path) {
   return { name: repo.replace(/-oracle$/, ''), repo, path, org: basename(resolve(path, '..')) };
 }
 
+function oracleFromClones(paths, target) {
+  if (paths.length === 1) return oracleFromPath(paths[0]);
+  throw new Error(`wake: '${target}' names ${paths.length} checkouts; pick one:\n${paths.map(p => `  maw herdr wake ${shq(p)}`).join('\n')}`);
+}
+
 // Accepts a directory, org/repo, or a registry name; registry names are not
 // unique across orgs (fleet trap), so a collision must be disambiguated by org/repo.
 function resolveOracle(target) {
@@ -1229,23 +1237,23 @@ function resolveOracle(target) {
   const { oracles, ghqRoot } = readOracleRegistry();
   if (target.includes('/')) {
     const [org, repo] = target.split('/');
-    const hit = oracles.find(o => o.org === org && o.repo === repo);
+    const [hit] = sameNamed(oracles, o => `${o.org}/${o.repo}`, `${org}/${repo}`);
     if (hit) return { name: hit.name, repo: hit.repo, path: hit.local_path, org: hit.org };
     const guess = ghqRoot ? join(ghqRoot, 'github.com', org, repo) : null;
     if (guess && isDir(guess)) return { ...oracleFromPath(guess), name: repo.replace(/-oracle$/, '') };
+    const clones = orgRepoDirs(`${org}/${repo}`);
+    if (clones.length) return oracleFromClones(clones, target);
     throw new Error(`wake: '${target}' is not in ~/.maw/oracles.json and has no local checkout`);
   }
-  const hits = oracles.filter(o => o.name === target && isDir(o.local_path));
+  const hits = sameNamed(oracles.filter(o => isDir(o.local_path)), o => o.name, target);
   if (hits.length === 1) return { name: hits[0].name, repo: hits[0].repo, path: hits[0].local_path, org: hits[0].org };
   if (hits.length > 1) {
     throw new Error(`wake: '${target}' names ${hits.length} oracles; pick one by org/repo:\n${hits.map(h => `  maw herdr wake ${h.org}/${h.repo}`).join('\n')}`);
   }
-  let located;
-  try {
-    located = execFileSync('maw', ['locate', target, '--path', '--no-remote'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {}
-  if (located && isDir(located)) return oracleFromPath(located);
-  throw new Error(`wake: no oracle '${target}' in ~/.maw/oracles.json (try org/repo or a path)`);
+  const clones = cloneDirs();
+  const named = [target, `${target}-oracle`].map(name => sameNamed(clones, p => basename(p), name)).find(found => found.length);
+  if (named) return oracleFromClones(named, target);
+  throw new Error(`wake: no oracle '${target}' in ~/.maw/oracles.json and no checkout of that name under ghq (try org/repo or a path)`);
 }
 
 function agentNameFor(oracle) {
@@ -1356,7 +1364,7 @@ function cmdWake(args) {
 }
 
 const args = process.argv.slice(2);
-const command = args.shift() || 'help';
+const command = (args.shift() || 'help').toLowerCase();
 try {
   if (['help', '--help', '-h'].includes(command)) console.log(HELP);
   else if (wantsHelp(command, args)) console.log(HELP);

@@ -210,6 +210,24 @@ export function pickTier(items, tiers, { narrow: narrowFn, ambiguous } = {}) {
   return null;
 }
 
+const asTyped = s => s;
+const lowerCase = s => s?.toLowerCase();
+
+/**
+ * Name tiers for pickTier that find `wanted` in any letter case. Each test takes
+ * (item, fold, name) and runs twice, as typed and then in lower case, before the
+ * next tier: a name that differs only in case beats one that merely contains it.
+ */
+export function inAnyCase(wanted, tiers) {
+  return tiers.flatMap(([how, test]) => [asTyped, lowerCase].map(fold => [how, item => test(item, fold, fold(wanted))]));
+}
+
+/** The items named `wanted`: the ones in the case as typed, else the ones in any case. */
+export function sameNamed(items, nameOf, wanted) {
+  const typed = items.filter(i => nameOf(i) === wanted);
+  return typed.length ? typed : items.filter(i => lowerCase(nameOf(i)) === lowerCase(wanted));
+}
+
 // A workspace commonly holds several agent panes (a split tab, or several tabs),
 // so an exact label match is routinely plural. Prefer the pane the operator is
 // looking at, then the workspace's own active tab. Anything left is genuinely
@@ -294,14 +312,16 @@ export function resolveAgent(all, target, verb, { caller = callerFromEnv(), cwd 
   // Pane ids are colon-shaped too (wD:p4), so scoping is a flag, never a prefix.
   const tiers = [
     ['pane', a => a.pane === target],
-    ['agent name', a => a.name === target],
-    ['workspace', a => a.workspace === target],
-    ['tab', a => a.tabLabel === target],
-    ['worktree', a => checkout(a)?.worktree === target],
-    ['repo', a => checkout(a)?.repo === target],
-    ['oracle name', a => checkout(a)?.repo === `${target}-oracle`],
-    ['prefix', a => a.workspace.startsWith(target)],
-    ['substring', a => a.workspace.includes(target) || (a.name ?? '').includes(target)],
+    ...inAnyCase(target, [
+      ['agent name', (a, fold, name) => fold(a.name) === name],
+      ['workspace', (a, fold, name) => fold(a.workspace) === name],
+      ['tab', (a, fold, name) => fold(a.tabLabel) === name],
+      ['worktree', (a, fold, name) => fold(checkout(a)?.worktree) === name],
+      ['repo', (a, fold, name) => fold(checkout(a)?.repo) === name],
+      ['oracle name', (a, fold, name) => fold(checkout(a)?.repo) === `${name}-oracle`],
+      ['prefix', (a, fold, name) => fold(a.workspace).startsWith(name)],
+      ['substring', (a, fold, name) => fold(a.workspace).includes(name) || fold(a.name ?? '').includes(name)],
+    ]),
   ];
   const picked = pickTier(all, tiers, {
     narrow: narrowInSpace,
@@ -397,17 +417,15 @@ async function ghqWorktreeRepos() {
  * people type soul-brews-studio/pulse-oracle. Compared per readdir entry, so a
  * case-sensitive disk answers the same as a case-insensitive one.
  */
-function orgRepoDirs(target) {
+export function orgRepoDirs(target) {
   const [org, repo] = target.toLowerCase().split('/');
-  const out = [];
-  for (const root of ghqRoots()) {
-    for (const host of subdirs(root).filter(h => h.includes('.'))) {
-      for (const o of subdirs(join(root, host)).filter(n => n.toLowerCase() === org)) {
-        for (const r of subdirs(join(root, host, o)).filter(n => n.toLowerCase() === repo)) out.push(join(root, host, o, r));
-      }
-    }
-  }
-  return out;
+  return cloneDirs(o => o.toLowerCase() === org).filter(p => basename(p).toLowerCase() === repo);
+}
+
+/** Every clone <root>/<host>/<org>/<repo> under every ghq root whose org passes. */
+export function cloneDirs(orgPasses = () => true) {
+  const under = (dirs, passes) => dirs.flatMap(d => subdirs(d).filter(passes).map(n => join(d, n)));
+  return under(under(under(ghqRoots(), h => h.includes('.')), orgPasses), () => true);
 }
 
 /**

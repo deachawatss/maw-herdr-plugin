@@ -160,6 +160,24 @@ process.exit(96);
   r = run(['nosuch', '--dry']);
   ok(r.status === 1 && r.stderr.includes('maw herdr work <org>/nosuch'), `J unknown ends with a fix: ${r.stderr}`);
 
+  // J2 — any letter case finds the checkout; the exact case wins; org/repo never plans a second clone
+  const studio = repo('Mixed-Org', 'My-Studio');
+  for (const name of ['My-Studio', 'my-studio', 'MY-STUDIO', 'mixed-org/my-studio', 'https://github.com/MIXED-ORG/my-studio']) {
+    r = run([name, '--dry']);
+    ok(r.status === 0 && r.stdout.includes(`--cwd ${studio} --label My-Studio `) && !r.stdout.includes('ghq get'), `J2 ${name}: ${r.stdout}${r.stderr}`);
+  }
+  if (!existsSync(join(ghq, 'github.com', 'Mixed-Org', 'my-studio'))) {
+    const lower = repo('Mixed-Org', 'my-studio');
+    r = run(['my-studio', '--dry']);
+    ok(r.status === 0 && r.stdout.includes(`--cwd ${lower} --label my-studio `), `J2 the exact case wins: ${r.stdout}${r.stderr}`);
+    r = run(['MY-studio', '--dry']);
+    ok(r.status === 1 && r.stderr.includes(studio) && r.stderr.includes(lower), `J2 two in another case are listed: ${r.stderr}`);
+    rmSync(lower, { recursive: true, force: true });
+  }
+  // J3 — a part of a name starts nothing and lists the checkouts that hold it
+  r = run(['STUDIO', '--dry']);
+  ok(r.status === 1 && r.stderr.includes(`maw herdr work ${studio}`) && !r.stderr.includes('<org>'), `J3 a part lists the checkout: ${r.stderr}`);
+
   // K — usage mistakes exit 2 with a fix line; L — no running session exits 1
   for (const [args, needle] of [[[], 'work needs a repo'], [['acme/widget', 'a task', '--wt', 'x'], 'not both'],
     [['acme/widget', '--engine'], '--engine needs a value'], [['https://gitlab.com/x/y'], 'not a path'], [['acme/solo', '--wt', '--dry'], '--wt needs a slug'], [['acme/solo', '--bogus'], 'unknown argument']]) {

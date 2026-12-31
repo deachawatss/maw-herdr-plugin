@@ -146,6 +146,10 @@ try {
   r = cli(['restore', 'gone-local', '--dry']);
   eq(r.rc, 0, r.err);
   ok(r.out.includes(`worktree add ${wt('gone-local')} gone-local`) && r.out.includes('--dry: nothing was done'), r.out);
+  for (const name of ['GONE-LOCAL', 'Gone-Loc']) {
+    const other = cli(['restore', name, '--dry']);
+    eq(other.rc, 0, `${name}: ${other.err}`); ok(other.out.includes('gone-local'), other.out);
+  }
   r = cli(['restore', 'husky', '--dry']);
   ok(r.out.includes('husk') && r.out.includes('.husk-'), r.out);
   r = cli(['restore', 'held']);

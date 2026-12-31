@@ -100,6 +100,11 @@ if (argv[0] === 'issue' && argv[1] === 'comment') say('');
   eq([...new Set(herdrCalls().map(a => a.slice(0, 2).join(' ')))].sort(), ['pane list', 'workspace list'], 'A --dry calls only workspace list and pane list');
   ok(!existsSync(join(scribe, 'wt')), 'A --dry creates nothing');
 
+  for (const [name, id] of [['SOURCE-LIB', 'wS'], ['Source-Lib-Fix', 'wT'], ['LIB-FIX', 'wT']]) {
+    r = run([name, 'scribe', '--dry']);
+    ok(r.status === 0 && r.stdout.includes(`herdr workspace close ${id}`), `A ${name} finds its space in any letter case: ${r.stdout}${r.stderr}`);
+  }
+
   // B — clean + idle: wt runs in the oracle's repo, the brief starts with the incubate step, THEN the old space closes
   reset();
   r = run(['wS', 'scribe']);

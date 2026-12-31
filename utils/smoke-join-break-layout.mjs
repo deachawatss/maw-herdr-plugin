@@ -248,6 +248,8 @@ else die('unsupported', 'fake herdr: ' + verb);
   res = cli(['break', 'alpha', '--into', 'alpha']);
   eq(res.rc, 0, res.err);
   eq(moves(), [['pane', 'move', 'wB:p1', '--new-tab', '--workspace', 'wZ', '--no-focus']], '--into by label: a new tab there');
+  res = cli(['break', 'ALPHA', '--into', 'GAMMA-space', '--dry']);
+  eq(res.rc, 0, `--into finds the label in any letter case: ${res.err}`); ok(res.out.includes('wD'), res.out);
 
   reset();
   res = cli(['break', 'alpha']);
