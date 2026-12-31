@@ -160,7 +160,7 @@ maw herdr wake neo --prompt "recap the last session" --attach
 | `/abs/path`, `.`, `../x` | the git worktree containing that path (a linked worktree, never its main checkout, when you are inside one) |
 | `w5D:p1` | a herdr pane id |
 | `Soul-Brews-Studio/pulse-oracle` | `org/repo`, the form `maw locate` prints: that clone's main worktree under a ghq root, org and repo in any case, found even with no space open |
-| `digger-oracle` `neo` | a name, in any letter case (the case as typed wins): exact label → a repo's main worktree → an oracle's main worktree (`neo` = `neo-oracle`) → unique substring |
+| `digger-oracle` `neo` | a name, in any letter case: exact label → a repo's main worktree → an oracle's main worktree (`neo` = `neo-oracle`) → unique substring |
 
 An ambiguous target lists every candidate as a runnable command and exits 1;
 nothing is picked for you. `--dry` (alias `--dry-run`) prints the resolution

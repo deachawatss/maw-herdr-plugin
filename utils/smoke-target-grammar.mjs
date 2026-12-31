@@ -125,6 +125,7 @@ if (verb === 'session list') console.log(JSON.stringify({ sessions: [{ name: 'de
 else if (verb === 'api snapshot') console.log(JSON.stringify({ id: 1, result: { snapshot: snaps[session] } }));
 else if (verb === 'pane read') process.stdout.write('fake viewport of ' + rest[2] + '\\n');
 else if (verb === 'agent prompt') console.log('{"ok":true}');
+else if (verb === 'agent list') console.log(JSON.stringify({ result: { agents: process.env.FAKE_AWAKE ? [{ agent: 'claude', agent_status: 'idle', cwd: process.env.FAKE_AWAKE, pane_id: 'wQ:p1' }] : [] } }));
 else if (verb === 'machine list') process.exit(0);
 else { console.error('fake herdr: unexpected', JSON.stringify(args)); process.exit(8); }
 `);
@@ -151,7 +152,7 @@ else { console.error('fake herdr: unexpected', JSON.stringify(args)); process.ex
   const calls = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   // pane process-info is a read too: resolving `self` checks HERDR_PANE_ID against the
   // process tree with it (#88), because the env goes stale when herdr moves a pane
-  const READS = new Set(['session list', 'api snapshot', 'pane read', 'machine list', 'pane process-info']);
+  const READS = new Set(['session list', 'agent list', 'api snapshot', 'pane read', 'machine list', 'pane process-info']);
   const verbOf = a => (a[0] === '--session' ? a.slice(2) : a).slice(0, 2).join(' ');
 
   // --- pure module checks ------------------------------------------------------
@@ -337,16 +338,26 @@ else { console.error('fake herdr: unexpected', JSON.stringify(args)); process.ex
   x = run(['peek']); eq(x.rc, 2, 'a missing target stays a usage error');
   x = run(['hey', 'omp', 'hello', '--dry-run']); eq(x.rc, 0); ok(x.out.includes('agent prompt wC:p1') && x.out.includes('nothing was sent'), x.out);
 
-  // --- hey / peek / a / wake and the verb itself: any letter case ---------------
   for (const [name, at] of [['ALPHA-Oracle', 'wA:p1'], ['DeltaBot', 'wE:p1'], ['OMP', 'wC:p1'], ['OmEgA-oNe', 'wG:p1'], ['DELTA-MAIN', 'wE:p1'], ['MP', 'wC:p1']]) {
     x = run(['peek', name, '--dry']); eq(x.rc, 0, `${name}: ${x.err}`); ok(x.out.includes(at), `${name}: ${x.out}`);
   }
   x = run(['hey', 'ALPHA-ORACLE', 'hi', '--dry']); eq(x.rc, 0, x.err); ok(x.out.includes('agent prompt wA:p1'), x.out);
-  x = run(['a', 'SIDE', '--dry']); eq(x.rc, 0, x.err); ok(x.out.includes('side'), x.out);
   x = run(['RESOLVE', 'alpha-oracle']); eq(x.rc, 0, x.err);
-  for (const name of ['Mixed-Org/Solo-Oracle', 'mixed-org/solo-oracle', 'solo-oracle', 'SOLO']) {
-    x = run(['wake', name, '--dry']); eq(x.rc, 0, `wake ${name}: ${x.err}`); ok(x.out.includes(solo), `wake ${name}: ${x.out}`);
+  eq(classifyTarget('SELF').form, 'self', 'SELF never falls through to a name');
+  const row = (pane, name, workspace) => ({ pane, name, workspace, session: 'default', tabLabel: '1', agent: 'claude', status: 'idle' });
+  const reach = (rows, name) => resolveAgent(rows, name, 'hey', { caller: null }).pane;
+  eq(reach([row('w1:p1', 'neo', 'other'), row('w2:p1', null, 'Neo')], 'Neo'), 'w2:p1', 'a whole name as typed wins over an earlier tier in another case');
+  eq(reach([row('w1:p1', 'neo', 'other'), row('w2:p1', null, 'Neo')], 'neo'), 'w1:p1');
+  eq(reach([row('w1:p1', null, 'BETA-x'), row('w2:p1', null, 'api-Beta')], 'Beta'), 'w2:p1', 'a part as typed wins over a part in another case');
+  eq(reach([row('w1:p1', null, 'NEO'), row('w2:p1', null, 'my-neo')], 'Neo'), 'w1:p1', 'a whole name in another case wins over a part');
+  assert.throws(() => reach([row('w1:p1', null, 'NEO'), row('w2:p1', null, 'neo')], 'Neo'), e => e.code === 'ambiguous'); checks++;
+  for (const name of ['Mixed-Org/Solo-Oracle', 'mixed-org/solo-oracle']) {
+    x = run(['wake', name, '--dry']); eq(x.rc, 0, `wake ${name}: ${x.err}`); ok(x.out.includes(`--cwd ${solo} `), `wake ${name}: ${x.out}`);
+    x = run(['wake', name, '--dry'], { env: { FAKE_AWAKE: solo } }); eq(x.rc, 0, x.err);
+    ok(x.out.includes('already awake: claude in default pane wQ:p1') && !x.out.includes('workspace create'), `wake ${name} adds no second agent to a checkout: ${x.out}`);
   }
+  mkdirSync(join(ghqRoot, 'github.com', 'Mixed-Org', 'plain-folder'), { recursive: true });
+  x = run(['wake', 'mixed-org/plain-folder', '--dry']); eq(x.rc, 1, 'a folder that is no repo wakes nothing'); eq(x.out, '');
 
   // --- hey / peek: the new forms -----------------------------------------------
   x = run(['peek', 'self', '--dry'], { pane: 'wC:p1' });

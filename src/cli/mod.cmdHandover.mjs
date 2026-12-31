@@ -52,6 +52,8 @@ async function findSpace(wanted) {
     ['id', s => s.workspace_id === wanted],
     ...inAnyCase(wanted, [
       ['label', (s, fold, name) => fold(s.label) === name],
+    ]),
+    ...inAnyCase(wanted, [
       ['substring', (s, fold, name) => fold(s.label)?.includes(name)],
     ]),
   ], {

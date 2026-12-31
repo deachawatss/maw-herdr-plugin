@@ -20,8 +20,8 @@ export async function cmdBreak(args, { UsageError = Error, roster } = {}) {
   const spaces = await spaceList(session);
   let into = null;
   if (o.into) {
-    const byId = spaces.filter(w => w.workspace_id === o.into);
-    const hits = byId.length ? byId : sameNamed(spaces, w => w.label, o.into);
+    const named = sameNamed(spaces, w => w.label, o.into);
+    const hits = spaces.filter(w => w.workspace_id === o.into || named.includes(w));
     if (hits.length !== 1) {
       const list = (hits.length ? hits : spaces).map(w => `  maw herdr break ${targets.map(shq).join(' ')} --into ${w.workspace_id}   # ${w.label ?? '(no label)'}`).join('\n');
       throw new TargetError(`${hits.length ? `'${o.into}' names ${hits.length} spaces` : `no space '${o.into}'`} — nothing was done; name one by id:\n${list}`, hits.length ? 'ambiguous' : 'not-found');

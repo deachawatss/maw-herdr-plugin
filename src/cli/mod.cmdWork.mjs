@@ -62,7 +62,6 @@ async function toplevel(path) {
 
 const onePerLine = (paths) => paths.map(p => `  maw herdr work ${shq(p)}`).join('\n');
 
-/** The github.com clone of org/repo: the path as typed, else the one clone in any letter case, else null. */
 function existingClone(typed, org, repo) {
   if (isDir(typed)) return typed;
   const hits = orgRepoDirs(`${org}/${repo}`).filter(p => basename(dirname(dirname(p))) === 'github.com');

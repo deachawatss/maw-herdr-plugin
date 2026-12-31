@@ -160,7 +160,6 @@ process.exit(96);
   r = run(['nosuch', '--dry']);
   ok(r.status === 1 && r.stderr.includes('maw herdr work <org>/nosuch'), `J unknown ends with a fix: ${r.stderr}`);
 
-  // J2 — any letter case finds the checkout; the exact case wins; org/repo never plans a second clone
   const studio = repo('Mixed-Org', 'My-Studio');
   for (const name of ['My-Studio', 'my-studio', 'MY-STUDIO', 'mixed-org/my-studio', 'https://github.com/MIXED-ORG/my-studio']) {
     r = run([name, '--dry']);
@@ -174,7 +173,6 @@ process.exit(96);
     ok(r.status === 1 && r.stderr.includes(studio) && r.stderr.includes(lower), `J2 two in another case are listed: ${r.stderr}`);
     rmSync(lower, { recursive: true, force: true });
   }
-  // J3 — a part of a name starts nothing and lists the checkouts that hold it
   r = run(['STUDIO', '--dry']);
   ok(r.status === 1 && r.stderr.includes(`maw herdr work ${studio}`) && !r.stderr.includes('<org>'), `J3 a part lists the checkout: ${r.stderr}`);
 

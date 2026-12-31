@@ -31,8 +31,8 @@ maw herdr restore <name|path> [--dry] [--no-resume] [--session S]
 
 function pick(rows, raw) {
   const full = resolve(raw.replace(/^~(?=\/|$)/, homedir()));
-  const byPath = rows.filter(r => r.path === raw || r.path === full);
-  const exact = byPath.length ? byPath : sameNamed(rows, r => r.name, raw);
+  const named = sameNamed(rows, r => r.name, raw);
+  const exact = rows.filter(r => r.path === raw || r.path === full || named.includes(r));
   return exact.length ? exact : rows.filter(r => r.name.toLowerCase().includes(raw.toLowerCase()));
 }
 

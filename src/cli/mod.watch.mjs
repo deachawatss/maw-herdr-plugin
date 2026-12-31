@@ -295,8 +295,8 @@ export async function cmdWatch(args, { UsageError = Error, entry } = {}) {
     // and labels repeat across herdr sessions, so the shortcut honours --session
     // and refuses to guess when the same name is watched in more than one.
     const scoped = raw ? mine.filter(r => !session || r.target.session === session) : [];
-    const byPane = scoped.filter(r => r.target.pane === raw || (r.target.movedFrom ?? []).includes(raw));
-    let hits = byPane.length ? byPane : sameNamed(scoped, r => r.target.label, raw);
+    const labelled = sameNamed(scoped, r => r.target.label, raw);
+    let hits = scoped.filter(r => r.target.pane === raw || (r.target.movedFrom ?? []).includes(raw) || labelled.includes(r));
     const sessions = [...new Set(hits.map(r => r.target.session))];
     if (sessions.length > 1) {
       throw new UsageError(`pane ${me.pane} watches '${raw}' in ${sessions.length} herdr sessions (pane ids repeat across sessions) — nothing was stopped. Name one:\n${sessions.map(s => `  maw herdr watch --session ${shq(s)} ${hits.find(h => h.target.session === s).target.pane} --stop`).join('\n')}`);

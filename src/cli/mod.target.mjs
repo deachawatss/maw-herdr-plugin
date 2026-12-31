@@ -101,7 +101,7 @@ const ORG_REPO = /^[\w.-]+\/[\w.-]+$/;
 /** Which form a raw target is. No target at all means `self`. */
 export function classifyTarget(raw) {
   const t = (raw ?? '').trim();
-  if (t === '' || t === 'self') return { form: 'self', value: 'self' };
+  if (t === '' || t.toLowerCase() === 'self') return { form: 'self', value: 'self' };
   if (t === '.' || t === '..' || t === '~' || /^(\/|\.\.?\/|~\/)/.test(t)) return { form: 'path', value: t };
   if (PANE_ID.test(t)) return { form: 'pane', value: t };
   return { form: 'name', value: t };
@@ -213,16 +213,10 @@ export function pickTier(items, tiers, { narrow: narrowFn, ambiguous } = {}) {
 const asTyped = s => s;
 const lowerCase = s => s?.toLowerCase();
 
-/**
- * Name tiers for pickTier that find `wanted` in any letter case. Each test takes
- * (item, fold, name) and runs twice, as typed and then in lower case, before the
- * next tier: a name that differs only in case beats one that merely contains it.
- */
 export function inAnyCase(wanted, tiers) {
-  return tiers.flatMap(([how, test]) => [asTyped, lowerCase].map(fold => [how, item => test(item, fold, fold(wanted))]));
+  return [asTyped, lowerCase].flatMap(fold => tiers.map(([how, test]) => [how, item => test(item, fold, fold(wanted))]));
 }
 
-/** The items named `wanted`: the ones in the case as typed, else the ones in any case. */
 export function sameNamed(items, nameOf, wanted) {
   const typed = items.filter(i => nameOf(i) === wanted);
   return typed.length ? typed : items.filter(i => lowerCase(nameOf(i)) === lowerCase(wanted));
@@ -319,6 +313,8 @@ export function resolveAgent(all, target, verb, { caller = callerFromEnv(), cwd 
       ['worktree', (a, fold, name) => fold(checkout(a)?.worktree) === name],
       ['repo', (a, fold, name) => fold(checkout(a)?.repo) === name],
       ['oracle name', (a, fold, name) => fold(checkout(a)?.repo) === `${name}-oracle`],
+    ]),
+    ...inAnyCase(target, [
       ['prefix', (a, fold, name) => fold(a.workspace).startsWith(name)],
       ['substring', (a, fold, name) => fold(a.workspace).includes(name) || fold(a.name ?? '').includes(name)],
     ]),
@@ -419,13 +415,15 @@ async function ghqWorktreeRepos() {
  */
 export function orgRepoDirs(target) {
   const [org, repo] = target.toLowerCase().split('/');
-  return cloneDirs(o => o.toLowerCase() === org).filter(p => basename(p).toLowerCase() === repo);
-}
-
-/** Every clone <root>/<host>/<org>/<repo> under every ghq root whose org passes. */
-export function cloneDirs(orgPasses = () => true) {
-  const under = (dirs, passes) => dirs.flatMap(d => subdirs(d).filter(passes).map(n => join(d, n)));
-  return under(under(under(ghqRoots(), h => h.includes('.')), orgPasses), () => true);
+  const out = [];
+  for (const root of ghqRoots()) {
+    for (const host of subdirs(root).filter(h => h.includes('.'))) {
+      for (const o of subdirs(join(root, host)).filter(n => n.toLowerCase() === org)) {
+        for (const r of subdirs(join(root, host, o)).filter(n => n.toLowerCase() === repo)) out.push(join(root, host, o, r));
+      }
+    }
+  }
+  return out;
 }
 
 /**
